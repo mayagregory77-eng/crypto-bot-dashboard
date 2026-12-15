@@ -1,0 +1,34 @@
+# Clock for the paper bot. GitHub isn't starting scheduled runs in the private
+# crypto-ai-bot repo, so this public repo keeps the schedule and starts each run there.
+# It only sends "start a run"; it can't read the bot's code, keys or memory.
+# Needs the BOT_TOKEN secret: a fine-grained token for crypto-ai-bot with Actions read and write.
+name: Start the paper bot
+
+on:
+  schedule:
+    - cron: "8 * * * *"        # checks every hour at :08 past (UTC)
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  start:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          EVENT: ${{ github.event_name }}
+          HOURLY_DAYS: "2026-12-14"   # Central-time dates that run every hour; other days every 2 hours
+        run: |
+          if [ -z "$BOT_TOKEN" ]; then echo "No BOT_TOKEN secret yet."; exit 1; fi
+          hour=$(( 10#$(date -u +%H) ))
+          today=$(TZ=America/Chicago date +%F)
+          if [ "$EVENT" = "schedule" ] && [ $((hour % 2)) -eq 1 ] && [[ " $HOURLY_DAYS " != *" $today "* ]]; then
+            echo "Odd hour on a normal day: no run."; exit 0
+          fi
+          curl -fsS -X POST \
+            -H "Authorization: Bearer $BOT_TOKEN" -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/mayagregory77-eng/crypto-ai-bot/actions/workflows/paper-bot.yml/dispatches \
+            -d '{"ref":"main"}'
+          echo "Started a paper bot run."
