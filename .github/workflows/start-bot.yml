@@ -1,12 +1,17 @@
 # Clock for the paper bot. GitHub isn't starting scheduled runs in the private
 # crypto-ai-bot repo, so this public repo keeps the schedule and starts each run there.
-# It only sends "start a run"; it can't read the bot's code, keys or memory.
+# It only sends "start a run" and reads when the last run started; it can't read the bot's
+# code, keys or memory.
 # Needs the BOT_TOKEN secret: a fine-grained token for crypto-ai-bot with Actions read and write.
+#
+# GitHub often skips or delays scheduled starts, so this checks four times an hour and starts
+# the bot whenever its last run began at least GAP_MINUTES ago. That keeps runs about every
+# 2 hours even when GitHub drops most of the checks.
 name: Start the paper bot
 
 on:
   schedule:
-    - cron: "8 * * * *"        # checks every hour at :08 past (UTC)
+    - cron: "8,23,38,53 * * * *"   # checks four times an hour (UTC)
   workflow_dispatch:
 
 permissions: {}
@@ -19,16 +24,20 @@ jobs:
       - env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           EVENT: ${{ github.event_name }}
-          HOURLY_DAYS: "2026-12-14"   # Central-time dates that run every hour; other days every 2 hours
+          GAP_MINUTES: "110"   # start a run when the last one began at least this long ago
         run: |
           if [ -z "$BOT_TOKEN" ]; then echo "No BOT_TOKEN secret yet."; exit 1; fi
-          hour=$(( 10#$(date -u +%H) ))
-          today=$(TZ=America/Chicago date +%F)
-          if [ "$EVENT" = "schedule" ] && [ $((hour % 2)) -eq 1 ] && [[ " $HOURLY_DAYS " != *" $today "* ]]; then
-            echo "Odd hour on a normal day: no run."; exit 0
+          api=https://api.github.com/repos/mayagregory77-eng/crypto-ai-bot/actions/workflows/paper-bot.yml
+          auth=(-H "Authorization: Bearer $BOT_TOKEN" -H "Accept: application/vnd.github+json")
+          if [ "$EVENT" = "schedule" ]; then
+            last=$(curl -fsS "${auth[@]}" "$api/runs?per_page=1" | jq -r '.workflow_runs[0].created_at // empty') || last=""
+            if [ -n "$last" ]; then
+              mins=$(( ( $(date -u +%s) - $(date -u -d "$last" +%s) ) / 60 ))
+              echo "Last bot run started $mins minutes ago."
+              if [ "$mins" -lt "$GAP_MINUTES" ]; then echo "Too soon: no run."; exit 0; fi
+            else
+              echo "Couldn't read the last run time: starting a run anyway."
+            fi
           fi
-          curl -fsS -X POST \
-            -H "Authorization: Bearer $BOT_TOKEN" -H "Accept: application/vnd.github+json" \
-            https://api.github.com/repos/mayagregory77-eng/crypto-ai-bot/actions/workflows/paper-bot.yml/dispatches \
-            -d '{"ref":"main"}'
+          curl -fsS -X POST "${auth[@]}" "$api/dispatches" -d '{"ref":"main"}'
           echo "Started a paper bot run."
